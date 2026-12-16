@@ -1,0 +1,24 @@
+
+✅ Annumica déployé — release "{{ .Release.Name }}" / namespace "{{ .Release.Namespace }}".
+
+Images :
+  backend  : {{ include "annumica.image" (dict "root" . "svc" .Values.backend) }}
+  frontend : {{ include "annumica.image" (dict "root" . "svc" .Values.frontend) }}
+
+Vérifier le déploiement :
+  kubectl -n {{ .Release.Namespace }} get pods,svc,ingress
+  kubectl -n {{ .Release.Namespace }} logs job/annumica-db-migrate   # migration schéma
+
+{{- if .Values.ingress.enabled }}
+
+Accès : http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.host }}/
+  Mappe ce hostname vers l'IP du node k3s (DNS ou /etc/hosts).
+{{- else }}
+
+Ingress désactivé. Pour tester en local :
+  kubectl -n {{ .Release.Namespace }} port-forward svc/annumica-frontend 8080:80
+  → http://localhost:8080/
+{{- end }}
+
+Bascule d'IdP / config : éditer les values puis
+  helm upgrade {{ .Release.Name }} <chart> -n {{ .Release.Namespace }} -f mes-values.yaml

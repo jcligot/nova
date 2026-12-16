@@ -1,0 +1,34 @@
+# Exemple de surcharge pour un déploiement LAN/air-gap rapide :
+#   - images tirées depuis le registre Zot
+#   - issuer Keycloak en HTTP plat (NODE_ENV=development)
+#   - ingress en HTTP (sans TLS)
+#
+#   helm upgrade --install annumica deploy/k3s/helm/annumica \
+#     -n annumica --create-namespace -f deploy/k3s/helm/annumica/values.lan.yaml
+
+image:
+  registry: zot.airgap.lan
+  # 1.3.0 = première version multi-instance. Les images 1.3.0 EXIGENT le chart
+  # ≥ 0.2.0 : le server block nginx est désormais généré au démarrage dans
+  # /etc/nginx/conf.d, que seul le chart récent monte en emptyDir. Déployer
+  # l'image 1.3.0 avec l'ancien chart donne un pod Running qui ne sert rien.
+  tag: "1.3.0"
+
+imagePullSecrets:
+  - name: zot-pull
+
+backend:
+  config:
+    OIDC_ISSUER_URL: "http://192.168.1.176:9080/realms/annumica"
+  secrets:
+    OIDC_CLIENT_SECRET: "annumica-dev-secret"
+    DATABASE_URL: "postgresql://annumica_user:Annumica*29200@192.168.1.176:5633/annumica"
+
+frontend:
+  runtimeConfig:
+    oidcAuthority: "http://192.168.1.176:9080/realms/annumica"
+
+ingress:
+  host: annumica.airgap.lan
+  tls:
+    enabled: false

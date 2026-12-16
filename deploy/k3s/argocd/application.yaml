@@ -1,0 +1,80 @@
+# Annumica — ArgoCD Application avec auto-update d'images via Image Updater.
+#
+# Pré-requis :
+#   - ArgoCD installé dans le ns `argocd`
+#   - argocd-image-updater installé dans le ns `argocd`
+#   - Registre Zot accessible depuis le cluster
+#   - Repo Git contenant ce dossier `deploy/k3s/`
+#
+# Adapte les TROIS valeurs ci-dessous :
+#   spec.source.repoURL              → ton repo Git
+#   image-updater.image-list (annot) → noms d'images dans Zot
+#   image-updater.write-back-method  → "git" (push commit dans le repo)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: annumica
+  namespace: argocd
+  annotations:
+    # === Argo CD Image Updater ===
+
+    # Déclarer les deux images à surveiller. Format : alias=image[:tag].
+    # L'alias (`backend`, `frontend`) est utilisé pour cibler les autres
+    # annotations ci-dessous.
+    argocd-image-updater.argoproj.io/image-list: |
+      backend=zot.example.com/annumica/backend,
+      frontend=zot.example.com/annumica/frontend
+
+    # Registre Zot configuré dans le ConfigMap `argocd-image-updater-config`
+    # (voir image-updater-config.yaml).
+    argocd-image-updater.argoproj.io/backend.pull-secret: pullsecret:argocd/zot-pull
+    argocd-image-updater.argoproj.io/frontend.pull-secret: pullsecret:argocd/zot-pull
+
+    # Stratégie de mise à jour. Choix :
+    #   - semver        : suit les tags X.Y.Z (recommandé pour la prod)
+    #   - newest-build  : prend le tag le plus récent (dev/staging)
+    #   - alphabetical  : ordre lexicographique
+    #   - digest        : suit un tag mutable (ex. "latest") par digest
+    argocd-image-updater.argoproj.io/backend.update-strategy: semver
+    argocd-image-updater.argoproj.io/frontend.update-strategy: semver
+
+    # Restreindre à une plage semver. Exclure les pre-releases en dev.
+    argocd-image-updater.argoproj.io/backend.allow-tags: regexp:^\d+\.\d+\.\d+$
+    argocd-image-updater.argoproj.io/frontend.allow-tags: regexp:^\d+\.\d+\.\d+$
+
+    # Écrire la nouvelle version dans le repo Git (commit + push) au lieu
+    # de patcher l'Application en mémoire. Avantage : traçabilité Git +
+    # cohérence GitOps stricte. Le fichier touché est
+    # `deploy/k3s/manifests/kustomization.yaml` (champ `images:`).
+    argocd-image-updater.argoproj.io/write-back-method: git
+    argocd-image-updater.argoproj.io/git-branch: main
+    argocd-image-updater.argoproj.io/write-back-target: kustomization
+
+spec:
+  project: default
+
+  source:
+    # ▸ Adapte ces 3 lignes
+    repoURL: https://git.example.com/votre-org/annumica.git
+    targetRevision: main
+    path: deploy/k3s/manifests
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: annumica
+
+  syncPolicy:
+    automated:
+      prune: true       # supprime les ressources retirées du repo
+      selfHeal: true    # corrige toute dérive manuelle
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

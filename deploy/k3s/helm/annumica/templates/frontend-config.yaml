@@ -1,0 +1,38 @@
+# Frontend — config.js runtime servi par nginx (SPA).
+# Bascule d'IdP : éditer frontend.runtimeConfig dans les values puis
+# `helm upgrade` (le checksum déclenche un rollout du frontend).
+#
+# MULTI-INSTANCE : les trois valeurs qui dépendent du sous-chemin
+# (les deux URI de redirection OIDC et apiBaseUrl) sont DÉDUITES du
+# `<base href>` que nginx injecte d'après instance.basePath. Elles ne sont
+# donc pas paramétrables ici — c'est volontaire : une seule source de vérité
+# (instance.basePath) évite qu'un déploiement parte avec un chemin
+# incohérent entre l'ingress, nginx et l'application.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: annumica-frontend-config
+  labels:
+    app.kubernetes.io/name: annumica-frontend
+    {{- include "annumica.labels" . | nindent 4 }}
+data:
+  config.js: |
+    /* eslint-disable */
+    var ANNUMICA_BASE = (function () {
+      try {
+        var p = new URL(document.baseURI).pathname;
+        return p.charAt(p.length - 1) === '/' ? p : p + '/';
+      } catch (e) {
+        return '/';
+      }
+    })();
+
+    window.__ANNUMICA_CONFIG__ = {
+      oidcAuthority: '{{ .Values.frontend.runtimeConfig.oidcAuthority }}',
+      oidcClientId: '{{ .Values.frontend.runtimeConfig.oidcClientId }}',
+      oidcRedirectUri: window.location.origin + ANNUMICA_BASE,
+      oidcPostLogoutUri: window.location.origin + ANNUMICA_BASE,
+      oidcScopes: '{{ .Values.frontend.runtimeConfig.oidcScopes }}',
+      apiBaseUrl: ANNUMICA_BASE + 'api',
+      claimRoles: '{{ .Values.frontend.runtimeConfig.claimRoles }}',
+    };

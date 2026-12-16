@@ -1,0 +1,98 @@
+# Annumica backend — production image (multi-stage).
+#
+# Build context: monorepo root (not backend/).
+#   docker build -f deploy/k3s/Dockerfile.backend -t <registry>/annumica-backend:<tag> .
+
+# ===========================================================================
+# Stage 1 — compile TypeScript and prune to production deps.
+# ===========================================================================
+FROM node:20-alpine AS builder
+WORKDIR /app
+
+# Copy workspace manifests first for cache efficiency. The frontend
+# manifest is needed so npm-workspaces resolves the graph; frontend
+# sources are NOT copied because the backend image does not ship them.
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY shared/package.json ./shared/
+COPY backend/package.json ./backend/
+COPY frontend/package.json ./frontend/
+
+RUN npm ci --no-audit --no-fund
+
+# Bring in source code and build. `tsconfig.base.json` (at repo root) is
+# extended by both shared/tsconfig.json and backend/tsconfig.json, so it
+# MUST be present at build time.
+COPY shared ./shared
+COPY backend ./backend
+
+# Defensive cleanup: drop any dist/ or tsbuildinfo brought in from the
+# host (despite .dockerignore). Without this, a stale tsbuildinfo can
+# fool tsc into a no-op build, which breaks downstream tsc resolution.
+RUN rm -rf shared/dist shared/tsconfig.tsbuildinfo \
+          backend/dist backend/tsconfig.tsbuildinfo
+
+RUN cd shared  && npx tsc -b
+RUN cd backend && npx tsc
+
+# Reconstruire l'arbre de production plutot que d'elaguer l'arbre complet.
+#
+# `npm prune --omit=dev` opere par soustraction sur une arborescence de
+# workspaces et son resultat depend de l'etat courant ; `npm ci --omit=dev`
+# repart du lockfile et produit exactement l'arbre qu'il decrit — le meme a
+# chaque build, sur n'importe quelle machine. Les artefacts compiles
+# (shared/dist, backend/dist) ne sont pas touches.
+RUN npm ci --omit=dev --no-audit --no-fund
+
+# npm ne hisse PAS toutes les dependances d'un workspace a la racine : quand
+# deux paquets exigent des versions incompatibles, il en imbrique une dans le
+# workspace concerne. C'est le cas de `jose`, dont `openid-client` embarque sa
+# propre version — le `jose` du backend atterrit donc dans
+# `backend/node_modules`. Ne copier que `/app/node_modules` produit une image
+# qui se construit sans erreur puis meurt au premier import
+# (ERR_MODULE_NOT_FOUND).
+#
+# `mkdir -p` garantit que les repertoires existent meme si npm venait a tout
+# hisser un jour : sans lui, le COPY du stage suivant echouerait.
+RUN mkdir -p node_modules shared/node_modules backend/node_modules
+
+# ===========================================================================
+# Stage 2 — slim runtime image.
+# ===========================================================================
+FROM node:20-alpine AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+ENV BACKEND_PORT=4001
+
+# Copy only what is required to run `node backend/dist/index.js`.
+COPY --from=builder /app/package.json /app/package-lock.json ./
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/shared/package.json ./shared/package.json
+COPY --from=builder /app/shared/node_modules ./shared/node_modules
+COPY --from=builder /app/shared/dist ./shared/dist
+COPY --from=builder /app/backend/package.json ./backend/package.json
+# Indispensable : porte les dependances imbriquees du workspace (voir stage 1).
+COPY --from=builder /app/backend/node_modules ./backend/node_modules
+COPY --from=builder /app/backend/dist ./backend/dist
+
+# Garde-fou : verifie que CHAQUE dependance de production declaree par le
+# backend est resolvable depuis l'image finale.
+#
+# Sans ce controle, une dependance imbriquee oubliee produit une image qui se
+# construit sans le moindre avertissement et ne meurt qu'au premier `import`,
+# en production. On prefere echouer ici, bruyamment, a la construction.
+RUN node -e "\
+const fs=require('fs'),path=require('path');\
+const deps=Object.keys(require('/app/backend/package.json').dependencies);\
+const roots=['/app/backend/node_modules','/app/node_modules'];\
+const missing=deps.filter(d=>!roots.some(r=>fs.existsSync(path.join(r,d))));\
+if(missing.length){console.error('ECHEC: dependances absentes de l image -> '+missing.join(', '));process.exit(1);}\
+console.log('OK: '+deps.length+' dependances de production presentes');"
+
+WORKDIR /app/backend
+USER node
+
+EXPOSE 4001
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:4001/api/health || exit 1
+
+CMD ["node", "dist/index.js"]

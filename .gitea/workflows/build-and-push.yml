@@ -1,0 +1,95 @@
+# Gitea Actions — build des images Annumica et push vers Zot.
+#
+# Déclenchement :
+#   - Sur push d'un tag X.Y.Z  → build et push sur Zot avec le tag exact + "latest".
+#   - Manuellement via "Run workflow"  → utile pour rebuild une release existante.
+#
+# Pré-requis côté Gitea :
+#   1. Actions activées sur le repo (Settings → Actions → Enable).
+#   2. Au moins un `act_runner` enregistré sur le repo ou l'organisation,
+#      avec le label `ubuntu-latest`. Voir https://docs.gitea.com/usage/actions/act-runner
+#   3. Repository secrets (Settings → Actions → Secrets) :
+#        - ZOT_USER    : utilisateur tech autorisé à push dans Zot
+#        - ZOT_TOKEN   : token / mot de passe associé
+#   4. (Optionnel) ZOT_HOST en variable de repo si tu veux paramétrer
+#      l'URL Zot sans toucher au workflow.
+#
+# Note Gitea : le contexte `${{ github.* }}` est conservé tel quel pour
+# compatibilité avec les actions du Marketplace GitHub. Ne pas le renommer.
+
+name: Build & push to Zot
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'              # 0.1.0, 1.2.3 ...
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag à rebuilder (laisser vide pour utiliser le tag courant)"
+        required: false
+        default: ""
+
+env:
+  ZOT_HOST: zot.example.com                  # ▸ adapte à ton instance Zot
+  BACKEND_IMAGE: annumica/backend
+  FRONTEND_IMAGE: annumica/frontend
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve tag
+        id: tag
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then
+            echo "value=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Login to Zot
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.ZOT_HOST }}
+          username: ${{ secrets.ZOT_USER }}
+          password: ${{ secrets.ZOT_TOKEN }}
+
+      - name: Setup Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & push backend
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deploy/k3s/Dockerfile.backend
+          push: true
+          tags: |
+            ${{ env.ZOT_HOST }}/${{ env.BACKEND_IMAGE }}:${{ steps.tag.outputs.value }}
+            ${{ env.ZOT_HOST }}/${{ env.BACKEND_IMAGE }}:latest
+          cache-from: type=registry,ref=${{ env.ZOT_HOST }}/${{ env.BACKEND_IMAGE }}:buildcache
+          cache-to:   type=registry,ref=${{ env.ZOT_HOST }}/${{ env.BACKEND_IMAGE }}:buildcache,mode=max
+
+      - name: Build & push frontend
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deploy/k3s/Dockerfile.frontend
+          push: true
+          tags: |
+            ${{ env.ZOT_HOST }}/${{ env.FRONTEND_IMAGE }}:${{ steps.tag.outputs.value }}
+            ${{ env.ZOT_HOST }}/${{ env.FRONTEND_IMAGE }}:latest
+          cache-from: type=registry,ref=${{ env.ZOT_HOST }}/${{ env.FRONTEND_IMAGE }}:buildcache
+          cache-to:   type=registry,ref=${{ env.ZOT_HOST }}/${{ env.FRONTEND_IMAGE }}:buildcache,mode=max
+
+      - name: Summary
+        run: |
+          echo "## Pushed images" >> "$GITHUB_STEP_SUMMARY"
+          echo "- $ZOT_HOST/$BACKEND_IMAGE:${{ steps.tag.outputs.value }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- $ZOT_HOST/$FRONTEND_IMAGE:${{ steps.tag.outputs.value }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "ArgoCD Image Updater va détecter ces tags dans les 2 min." >> "$GITHUB_STEP_SUMMARY"

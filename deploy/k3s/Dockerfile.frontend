@@ -1,0 +1,61 @@
+# Annumica frontend — production image (multi-stage build + nginx).
+#
+# Build context: monorepo root.
+#   docker build -f deploy/k3s/Dockerfile.frontend -t <registry>/annumica-frontend:<tag> .
+#
+# The runtime config (`/usr/share/nginx/html/config.js`) is mounted from
+# a ConfigMap by the Kubernetes manifest, so the same image works for
+# Keycloak / external IdPs without rebuild.
+
+# ===========================================================================
+# Stage 1 — build the SPA bundle.
+# ===========================================================================
+FROM node:20-alpine AS builder
+WORKDIR /app
+
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY shared/package.json ./shared/
+COPY backend/package.json ./backend/
+COPY frontend/package.json ./frontend/
+
+RUN npm ci --no-audit --no-fund
+
+# `tsconfig.base.json` (at repo root) is extended by shared and frontend
+# tsconfigs — it MUST be present at build time.
+COPY shared ./shared
+COPY frontend ./frontend
+
+# Defensive cleanup: drop any dist/ or tsbuildinfo brought in from the
+# host (despite .dockerignore). Without this, a stale tsbuildinfo can
+# fool tsc into a no-op build, then Vite can't resolve @annumica/shared.
+RUN rm -rf shared/dist shared/tsconfig.tsbuildinfo \
+          frontend/dist frontend/tsconfig.tsbuildinfo \
+          frontend/dist/.vite
+
+RUN cd shared   && npx tsc -b
+RUN cd frontend && npx tsc -b && npx vite build
+
+# ===========================================================================
+# Stage 2 — nginx serving static assets.
+# ===========================================================================
+FROM nginx:1.27-alpine AS runtime
+
+# Le server block vient ENTIEREMENT de l'exterieur : ConfigMap montee sur
+# /etc/nginx/conf.d en Kubernetes, bind-mount ou -v en Docker. L'image
+# n'embarque ni gabarit, ni script d'entrypoint, ni variable ANNUMICA_* : elle
+# ne fait que servir les fichiers batis. Le prefixe d'exposition est donc
+# decide par la conf fournie, pas par l'image.
+RUN rm -rf /etc/nginx/conf.d/* /usr/share/nginx/html/*
+
+COPY --from=builder /app/frontend/dist /usr/share/nginx/html
+
+# Default config.js — overridden at runtime via ConfigMap mount. We ship
+# a stub so the image is self-contained for smoke testing.
+COPY frontend/public/config.js /usr/share/nginx/html/config.js
+
+EXPOSE 8080
+
+# Pas de HEALTHCHECK. Le chemin sous lequel l'application est servie est
+# decide par la conf nginx fournie a l'exterieur ; l'image ne le connait pas,
+# et toute URL codee ici serait fausse des que l'instance change de prefixe.
+# En Kubernetes ce sont les probes du Deployment qui font foi.

@@ -1,0 +1,27 @@
+# Backend — ConfigMap (non sensible) + Secret (sensible).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: annumica-backend-config
+  labels:
+    app.kubernetes.io/name: annumica-backend
+    {{- include "annumica.labels" . | nindent 4 }}
+data:
+  {{- range $k, $v := .Values.backend.config }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
+{{- if not .Values.existingSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: annumica-backend-secrets
+  labels:
+    app.kubernetes.io/name: annumica-backend
+    {{- include "annumica.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  {{- range $k, $v := .Values.backend.secrets }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
+{{- end }}

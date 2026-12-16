@@ -1,0 +1,79 @@
+# Annumica — stack de PRODUCTION en mode "tout local sur un serveur Docker".
+#
+# Utilise les images bâties à la main (cf. deploy/k3s/Dockerfile.{backend,frontend}).
+# Aucun registre Docker n'est requis : les images sont consommées directement
+# depuis le daemon Docker local (référence par tag simple, ex. `annumica-backend:1.0.0`).
+#
+# Pré-requis (à faire UNE FOIS, depuis la racine du dépôt) :
+#
+#   export TAG=1.0.0
+#   docker build -f deploy/k3s/Dockerfile.backend  -t annumica-backend:$TAG  .
+#   docker build -f deploy/k3s/Dockerfile.frontend -t annumica-frontend:$TAG .
+#
+# Lancement :
+#
+#   cd docker
+#   TAG=1.0.0 docker compose -f docker-compose.prod.yml up -d
+#
+# Arrêt :
+#
+#   cd docker
+#   docker compose -f docker-compose.prod.yml down
+
+services:
+  annumica-backend:
+    image: annumica-backend:${TAG:-latest}
+    container_name: annumica-backend
+    restart: unless-stopped
+    environment:
+      # ▸ Adapter ces 4 valeurs si nécessaire
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-http://192.168.1.176:9080/realms/annumica}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-annumica-backend}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-annumica-dev-secret}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://annumica_user:Annumica*29200@192.168.1.176:5633/annumica}
+
+      # Défauts OK
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-annumica-backend}
+      OIDC_CLAIM_ROLES: ${OIDC_CLAIM_ROLES:-groups}
+      OIDC_CLAIM_USERNAME: ${OIDC_CLAIM_USERNAME:-preferred_username}
+      OIDC_CLAIM_EMAIL: ${OIDC_CLAIM_EMAIL:-email}
+      OIDC_CLAIM_NAME: ${OIDC_CLAIM_NAME:-name}
+      OIDC_PROVIDER: ${OIDC_PROVIDER:-keycloak}
+
+      # NODE_ENV=development requis tant que l'issuer Keycloak est en HTTP plat.
+      # Pour passer en `production`, mettre KC derrière TLS d'abord.
+      NODE_ENV: ${NODE_ENV:-development}
+      BACKEND_PORT: "4001"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    # Pas de port exposé directement à l'hôte : nginx (frontend) proxie /api/*
+    expose:
+      - "4001"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4001/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - annumica
+
+  annumica-frontend:
+    image: annumica-frontend:${TAG:-latest}
+    container_name: annumica-frontend
+    restart: unless-stopped
+    # Montage du config.js runtime : modifiable sans rebuild d'image.
+    volumes:
+      - ../frontend/public/config.js:/usr/share/nginx/html/config.js:ro
+    ports:
+      # Expose nginx sur le port hôte. Ajuste si :8080 est déjà pris
+      # par un autre service (Keycloak utilise 8080 dans le profil keycloak).
+      - "${FRONTEND_PORT:-3000}:8080"
+    depends_on:
+      annumica-backend:
+        condition: service_healthy
+    networks:
+      - annumica
+
+networks:
+  annumica:
+    driver: bridge

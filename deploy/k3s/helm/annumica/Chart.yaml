@@ -1,0 +1,21 @@
+apiVersion: v2
+name: annumica
+description: >-
+  Annumica — annuaire configurable (backend Node/Express + frontend React/nginx,
+  authentification OIDC déléguée). Chart de déploiement pour k3s (ingress Traefik).
+type: application
+
+# version  : version du CHART (incrémenter à chaque modif des templates)
+# appVersion : version de l'APPLICATION (= tag des images par défaut)
+version: 0.2.0
+appVersion: "1.3.0"
+
+keywords:
+  - annumica
+  - annuaire
+  - oidc
+  - k3s
+home: https://github.com/annumica
+maintainers:
+  - name: Annumica Ops
+    email: ops@annumica.local

@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "skipLibCheck": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowSyntheticDefaultImports": true,
+    // `composite` impose un emit. Sans `outDir`, `tsc -b` depose
+    // `vite.config.js` + `vite.config.d.ts` a cote de la source — et Vite
+    // resout `vite.config.js` AVANT `vite.config.ts`, donc l'artefact perime
+    // masque silencieusement toute modification du fichier source.
+    // On envoie donc l'emit dans un dossier jetable.
+    "outDir": "./node_modules/.tmp",
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo"
+  },
+  "include": ["vite.config.ts"]
+}

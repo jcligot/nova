@@ -1,0 +1,30 @@
+# Traefik Ingress (k3s default ingress controller).
+#
+# ▸ Adapter le hostname `annumica.airgap.lan` à ton DNS.
+# ▸ Le Secret TLS `annumica-tls` doit exister (cert-manager OU créé à la
+#   main, cf. deploy/k3s/README.md §10).
+# ▸ Pour HTTP plat (test rapide LAN), supprimer la section tls et
+#   l'annotation `router.tls: "true"`.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: annumica
+  namespace: annumica
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [annumica.airgap.lan]
+      secretName: annumica-tls
+  rules:
+    - host: annumica.airgap.lan
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: annumica-frontend
+                port: { number: 80 }

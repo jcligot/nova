@@ -1,0 +1,115 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 222.2 84% 4.9%;
+    --card: 0 0% 100%;
+    --card-foreground: 222.2 84% 4.9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222.2 84% 4.9%;
+    --primary: 222.2 47.4% 11.2%;
+    --primary-foreground: 210 40% 98%;
+    --secondary: 210 40% 96.1%;
+    --secondary-foreground: 222.2 47.4% 11.2%;
+    --muted: 210 40% 96.1%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+    --accent: 210 40% 96.1%;
+    --accent-foreground: 222.2 47.4% 11.2%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 214.3 31.8% 91.4%;
+    --input: 214.3 31.8% 91.4%;
+    --ring: 222.2 84% 4.9%;
+    --radius: 0.5rem;
+
+    /* ---------------------------------------------------------------------
+     * Niveaux de protection.
+     *
+     * Centralisés ici, jamais écrits dans le code métier : le composant
+     * n'applique qu'une classe, la couleur reste une décision de style.
+     *
+     * Les teintes demandées sont navy / rouge / écarlate. Le rouge pur
+     * (#ff0000) et l'écarlate de référence (#ff2400) plafonnent à ~3,9:1 sur
+     * fond blanc, sous le seuil AA de 4,5:1 pour du texte courant : les
+     * valeurs ci-dessous sont les mêmes teintes assombries juste assez pour
+     * passer, la distinction visuelle entre les trois niveaux étant conservée.
+     * ------------------------------------------------------------------- */
+    --protection-non-protege: #000080;            /* navy      — 15,9:1 */
+    --protection-diffusion-restreinte: #cc0000;   /* rouge     —  5,9:1 */
+    --protection-secret: #d81e00;                 /* écarlate  —  5,1:1 */
+    --protection-banner-bg: 210 40% 98%;
+  }
+
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+    --card: 222.2 84% 4.9%;
+    --card-foreground: 210 40% 98%;
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+    --primary: 210 40% 98%;
+    --primary-foreground: 222.2 47.4% 11.2%;
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+    --accent: 217.2 32.6% 17.5%;
+    --accent-foreground: 210 40% 98%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 212.7 26.8% 83.9%;
+
+    /* Mêmes teintes, éclaircies : navy sur fond sombre tombe à 1,1:1, la
+     * classification serait illisible. La couleur reste porteuse du même
+     * code (bleu / rouge / orangé), et le libellé porte l'information de
+     * toute façon — la couleur ne la transmet jamais seule. */
+    --protection-non-protege: #8ab4ff;            /* navy éclairci */
+    --protection-diffusion-restreinte: #ff6b6b;   /* rouge éclairci */
+    --protection-secret: #ff7a52;                 /* écarlate éclairci */
+    --protection-banner-bg: 217.2 32.6% 17.5%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Niveaux de protection — une classe par niveau, nommée dans
+ * `PROTECTION_LEVELS` (paquet partagé). Ajouter un niveau = une entrée là-bas
+ * et une règle ici.
+ *
+ * DÉLIBÉRÉMENT HORS DE `@layer components`. Tailwind purge les règles d'un
+ * layer dont il ne retrouve pas le sélecteur dans `content`, et `content` ne
+ * scanne que `./src/**` : ces noms de classes vivent dans `@annumica/shared`,
+ * donc Tailwind ne les voit jamais et les supprimerait silencieusement du
+ * bundle — la classification s'afficherait sans couleur, sans erreur.
+ * Élargir `content` au paquet partagé marcherait aussi, mais coupler la
+ * configuration Tailwind aux internes d'un autre paquet est plus fragile que
+ * de simplement sortir trois règles des layers.
+ *
+ * Effet de bord assumé : hors layer, ces règles l'emportent sur les
+ * utilitaires Tailwind. C'est le comportement voulu — une couleur de
+ * classification ne doit pas pouvoir être écrasée par un `text-*` de passage.
+ * ------------------------------------------------------------------------- */
+.protection-level--non-protege {
+  color: var(--protection-non-protege);
+}
+
+.protection-level--diffusion-restreinte {
+  color: var(--protection-diffusion-restreinte);
+}
+
+.protection-level--secret {
+  color: var(--protection-secret);
+}

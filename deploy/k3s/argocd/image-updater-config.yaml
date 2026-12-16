@@ -1,0 +1,96 @@
+# Configuration ArgoCD Image Updater pour le registre Zot.
+#
+# Le ConfigMap `argocd-image-updater-config` est lu par le pod
+# argocd-image-updater. Tu peux soit appliquer ce fichier tel quel
+# (il remplace la config par défaut), soit faire un `kubectl edit cm` —
+# attention dans ce cas, ArgoCD ne le re-syncera pas s'il est modifié
+# hors GitOps.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-image-updater-config
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: argocd-image-updater
+    app.kubernetes.io/part-of: argocd-image-updater
+data:
+  # Liste des registres. Image Updater interroge l'endpoint
+  # /v2/<repo>/tags/list pour découvrir les nouvelles versions.
+  # Zot expose cette API standard OCI Distribution Spec.
+  registries.conf: |
+    registries:
+      - name: Zot
+        api_url: https://zot.example.com          # ▸ ton URL Zot
+        prefix: zot.example.com                   # même domaine sans schéma
+        ping: yes
+        credentials: pullsecret:argocd/zot-creds
+        default: true
+
+        # Si Zot est en HTTP plat (lab), forcer plain HTTP :
+        # insecure: yes
+
+        # Si Zot tourne sur un port non standard, inclure-le dans api_url ET
+        # prefix (ex. https://zot.example.com:5000  +  zot.example.com:5000).
+---
+# Secret contenant les credentials pour interroger l'API Zot (lister les
+# tags). Le format dockerconfigjson est compatible — réutilise le même
+# Secret que celui que tes nœuds Kubernetes utilisent pour pull les images.
+#
+# Pour le créer en CLI plutôt qu'en YAML versionné :
+#   kubectl -n argocd create secret docker-registry zot-creds \
+#     --docker-server=zot.example.com \
+#     --docker-username='<user>' \
+#     --docker-password='<token>' \
+#     --docker-email='ops@example.com'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: zot-creds
+  namespace: argocd
+type: kubernetes.io/dockerconfigjson
+stringData:
+  # ▸ Remplacer par le vrai bloc base64 (ou utilise la commande CLI ci-dessus)
+  .dockerconfigjson: |
+    {
+      "auths": {
+        "zot.example.com": {
+          "auth": "<base64-de-user:token>"
+        }
+      }
+    }
+---
+# Secret que les NŒUDS Kubernetes utilisent pour pull les images depuis Zot
+# (référencé dans imagePullSecrets des Deployments).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: zot-pull
+  namespace: annumica
+type: kubernetes.io/dockerconfigjson
+stringData:
+  .dockerconfigjson: |
+    {
+      "auths": {
+        "zot.example.com": {
+          "auth": "<base64-de-user:token>"
+        }
+      }
+    }
+---
+# Credentials Git pour le write-back (push du commit qui met à jour
+# kustomization.yaml). Type ssh OU userpass.
+#
+# Recommandation : un PAT ou un deploy key dédié, scope minimal "write".
+apiVersion: v1
+kind: Secret
+metadata:
+  name: git-creds
+  namespace: argocd
+  labels:
+    argocd.argoproj.io/secret-type: repository    # repère ArgoCD
+type: Opaque
+stringData:
+  type: git
+  url: https://git.example.com/votre-org/annumica.git
+  username: argocd-bot
+  password: <PAT ou app-password — write sur la branche main>

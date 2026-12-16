@@ -1,0 +1,100 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: annumica-frontend
+  labels:
+    app.kubernetes.io/name: annumica-frontend
+    {{- include "annumica.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.frontend.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: { app.kubernetes.io/name: annumica-frontend }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: annumica-frontend }
+      annotations:
+        checksum/config: {{ .Values.frontend.runtimeConfig | toYaml | sha256sum }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101    # utilisateur nginx de l'image alpine
+        runAsGroup: 101
+        fsGroup: 101
+      containers:
+        - name: nginx
+          image: {{ include "annumica.image" (dict "root" . "svc" .Values.frontend) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            # Chemin de base de l'instance. nginx s'en sert pour générer son
+            # server block (envsubst au démarrage) ET pour injecter le
+            # <base href> dans index.html à la volée.
+            - name: ANNUMICA_BASE_PATH
+              value: {{ include "annumica.basePath" . | quote }}
+            # Backend de CETTE instance. Chaque namespace a le sien, donc le
+            # nom court du Service suffit.
+            - name: ANNUMICA_API_UPSTREAM
+              value: "annumica-backend:4001"
+          # Les sondes doivent viser la racine de l'INSTANCE : hors du
+          # préfixe, nginx répond 404 et le pod serait tué en boucle.
+          readinessProbe:
+            httpGet: { path: {{ include "annumica.basePath" . | quote }}, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet: { path: {{ include "annumica.basePath" . | quote }}, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            failureThreshold: 4
+          resources:
+            {{- toYaml .Values.frontend.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - name: runtime-config
+              mountPath: /usr/share/nginx/html/config.js
+              subPath: config.js
+            # nginx a besoin d'espace inscriptible (rootfs en lecture seule).
+            - { name: nginx-tmp,   mountPath: /var/cache/nginx }
+            - { name: nginx-run,   mountPath: /var/run }
+            - { name: nginx-tmp2,  mountPath: /tmp }
+            # INDISPENSABLE depuis le passage au server block templatisé :
+            # 20-envsubst-on-templates.sh écrit ici le fichier généré à partir
+            # de /etc/nginx/templates. Sans ce volume, l'échec est SILENCIEUX —
+            # le conteneur reste Running, la sonde échoue, et le seul indice
+            # est une ligne « /etc/nginx/conf.d is not writable » dans les logs.
+            - { name: nginx-conf,  mountPath: /etc/nginx/conf.d }
+      volumes:
+        - name: runtime-config
+          configMap:
+            name: annumica-frontend-config
+            items:
+              - { key: config.js, path: config.js }
+        - { name: nginx-tmp,  emptyDir: {} }
+        - { name: nginx-run,  emptyDir: {} }
+        - { name: nginx-tmp2, emptyDir: {} }
+        - { name: nginx-conf, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: annumica-frontend
+  labels:
+    app.kubernetes.io/name: annumica-frontend
+    {{- include "annumica.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/name: annumica-frontend }
+  ports:
+    - { name: http, port: 80, targetPort: http }

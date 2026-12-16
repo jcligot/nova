@@ -1,0 +1,42 @@
+{{- if .Values.ingress.enabled }}
+# Ingress Traefik (contrôleur par défaut de k3s). Route / vers le frontend,
+# qui proxie /api/* vers le backend.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: annumica
+  labels:
+    {{- include "annumica.labels" . | nindent 4 }}
+  annotations:
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if .Values.ingress.tls.enabled }}
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts: [{{ .Values.ingress.host | quote }}]
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          # Le préfixe N'EST PAS retiré ici : nginx sert l'application sous ce
+          # même chemin (ANNUMICA_BASE_PATH). Ajouter un middleware StripPrefix
+          # casserait tout — le conteneur recevrait / alors qu'il n'écoute que
+          # sous le préfixe.
+          #
+          # Plusieurs instances partagent le hostname : une release Helm par
+          # namespace, chacune déclarant son propre chemin. Traefik fusionne
+          # les règles et route sur le préfixe le plus spécifique.
+          - path: {{ include "annumica.basePath" . | quote }}
+            pathType: Prefix
+            backend:
+              service:
+                name: annumica-frontend
+                port: { number: 80 }
+{{- end }}

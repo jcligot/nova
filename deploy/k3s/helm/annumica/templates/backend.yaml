@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: annumica-backend
+  labels:
+    app.kubernetes.io/name: annumica-backend
+    {{- include "annumica.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.backend.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: { app.kubernetes.io/name: annumica-backend }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: annumica-backend }
+      annotations:
+        # Force un rollout quand la config/les secrets changent.
+        checksum/config: {{ .Values.backend.config | toYaml | sha256sum }}
+        {{- if not .Values.existingSecret }}
+        checksum/secret: {{ .Values.backend.secrets | toYaml | sha256sum }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: backend
+          image: {{ include "annumica.image" (dict "root" . "svc" .Values.backend) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 4001 }
+          envFrom:
+            - configMapRef: { name: annumica-backend-config }
+            - secretRef: { name: {{ include "annumica.backendSecretName" . }} }
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet: { path: /api/health, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 4
+          resources:
+            {{- toYaml .Values.backend.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: annumica-backend
+  labels:
+    app.kubernetes.io/name: annumica-backend
+    {{- include "annumica.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/name: annumica-backend }
+  ports:
+    - { name: http, port: 4001, targetPort: http }

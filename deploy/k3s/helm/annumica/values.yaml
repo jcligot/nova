@@ -1,0 +1,144 @@
+# =============================================================================
+# Annumica — valeurs par défaut du chart.
+#
+# Tout ce qui dépend de l'infra (registre d'images, URL Keycloak, base de
+# données, hostname ingress) se configure ICI ou via `--set` / `-f mes-values.yaml`.
+#
+# Surcharge typique :
+#   helm upgrade --install annumica deploy/k3s/helm/annumica \
+#     -n annumica --create-namespace \
+#     -f deploy/k3s/helm/annumica/values.lan.yaml
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Instance
+# -----------------------------------------------------------------------------
+# Plusieurs instances Annumica peuvent cohabiter derrière un même hostname,
+# distinguées par un sous-chemin : https://mon-domaine/client-a/,
+# https://mon-domaine/client-b/, …
+#
+# `basePath` est l'UNIQUE valeur à changer d'une instance à l'autre. Elle
+# alimente à la fois la règle d'ingress, la variable ANNUMICA_BASE_PATH du
+# conteneur nginx, les sondes, et — par ricochet, via le `<base href>` que
+# nginx injecte — les URI de redirection OIDC et l'apiBaseUrl du frontend.
+#
+# La même IMAGE sert toutes les instances : rien n'est figé à la construction.
+#
+# Déploiement d'une instance (un namespace par instance : les noms de
+# ressources du chart ne sont pas préfixés par la release) :
+#
+#   helm upgrade --install annumica deploy/k3s/helm/annumica \
+#     -n annumica-client-a --create-namespace \
+#     --set instance.basePath=/client-a \
+#     --set backend.secrets.DATABASE_URL='postgresql://…/annumica_client_a'
+#
+# "/" = instance unique servie à la racine (comportement historique).
+instance:
+  basePath: "/"
+
+# -----------------------------------------------------------------------------
+# Registre & images
+# -----------------------------------------------------------------------------
+image:
+  # Registre commun aux deux images (ex. zot.airgap.lan, registry.example.com).
+  # Laisser vide pour utiliser les images du daemon local (k3s/containerd).
+  registry: ""
+  # Tag appliqué aux deux images si elles n'en définissent pas un explicitement.
+  # Par défaut on retombe sur .Chart.appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Secret de pull (registre privé / Zot). Laisser vide si registre public/local.
+#   kubectl -n annumica create secret docker-registry zot-pull \
+#     --docker-server=zot.airgap.lan --docker-username=... --docker-password=...
+imagePullSecrets: []
+#   - name: zot-pull
+
+# -----------------------------------------------------------------------------
+# Backend (Node/Express)
+# -----------------------------------------------------------------------------
+backend:
+  image:
+    # Repository SANS le registre (préfixé par image.registry). Convention
+    # alignée sur deploy/k3s/build-and-push.sh → <registry>/annumica/backend.
+    repository: annumica/backend
+    tag: ""          # surcharge ponctuelle ; sinon image.tag puis appVersion
+  replicas: 2
+  resources:
+    requests: { cpu: "50m",  memory: "128Mi" }
+    limits:   { cpu: "500m", memory: "512Mi" }
+
+  # Variables NON sensibles → ConfigMap.
+  config:
+    # `development` tant que l'issuer Keycloak est en HTTP plat (LAN).
+    # Le backend refuse un issuer non-HTTPS en NODE_ENV=production.
+    NODE_ENV: "development"
+    BACKEND_PORT: "4001"
+    LOG_LEVEL: "info"
+    OIDC_ISSUER_URL: "http://192.168.1.176:9080/realms/annumica"
+    OIDC_CLIENT_ID: "annumica-backend"
+    OIDC_AUDIENCE: "annumica-backend"
+    OIDC_CLAIM_ROLES: "groups"
+    OIDC_CLAIM_USERNAME: "preferred_username"
+    OIDC_CLAIM_EMAIL: "email"
+    OIDC_CLAIM_NAME: "name"
+    OIDC_PROVIDER: "keycloak"
+
+  # Variables SENSIBLES → Secret.
+  # ▸ PROD : préférer un Secret externe (voir secrets.existingSecret) plutôt
+  #   que de versionner ces valeurs en clair.
+  secrets:
+    OIDC_CLIENT_SECRET: "annumica-dev-secret"
+    DATABASE_URL: "postgresql://annumica_user:Annumica*29200@192.168.1.176:5633/annumica"
+
+# Si renseigné, le chart N'EMET PAS le Secret backend et référence ce Secret
+# existant (Sealed Secrets / External Secrets / SOPS). Il doit contenir les
+# clés OIDC_CLIENT_SECRET et DATABASE_URL.
+existingSecret: ""
+
+# -----------------------------------------------------------------------------
+# Job de migration de schéma (drizzle-kit push)
+# -----------------------------------------------------------------------------
+migrate:
+  enabled: true
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 3600
+
+# -----------------------------------------------------------------------------
+# Frontend (React servi par nginx)
+# -----------------------------------------------------------------------------
+frontend:
+  image:
+    repository: annumica/frontend
+    tag: ""
+  replicas: 2
+  resources:
+    requests: { cpu: "10m",  memory: "16Mi" }
+    limits:   { cpu: "100m", memory: "64Mi" }
+
+  # config.js runtime servi par nginx — modifiable sans rebuild d'image.
+  # Bascule d'IdP = éditer ces valeurs puis `helm upgrade`.
+  #
+  # `apiBaseUrl` a été RETIRÉ : il est désormais déduit de instance.basePath
+  # via le <base href> injecté par nginx. Le laisser paramétrable ici ouvrait
+  # la porte à une instance dont l'ingress, nginx et le frontend visent trois
+  # chemins différents.
+  runtimeConfig:
+    oidcAuthority: "http://192.168.1.176:9080/realms/annumica"
+    oidcClientId: "annumica-frontend"
+    oidcScopes: "openid profile email groups"
+    claimRoles: "groups"
+
+# -----------------------------------------------------------------------------
+# Ingress (Traefik — contrôleur par défaut de k3s)
+# -----------------------------------------------------------------------------
+ingress:
+  enabled: true
+  className: traefik
+  host: annumica.airgap.lan
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web,websecure
+  tls:
+    # Mettre enabled: false pour un test HTTP plat (LAN, sans certificat).
+    enabled: true
+    secretName: annumica-tls

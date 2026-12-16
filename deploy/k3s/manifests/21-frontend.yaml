@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: annumica-frontend
+  namespace: annumica
+  labels: { app.kubernetes.io/name: annumica-frontend, app.kubernetes.io/part-of: annumica }
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: { app.kubernetes.io/name: annumica-frontend }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: annumica-frontend }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101    # nginx user in the alpine image
+        runAsGroup: 101
+        fsGroup: 101
+      containers:
+        - name: nginx
+          image: REGISTRY/annumica-frontend:TAG
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            # Chemin de base de l'instance, slashs de tête ET de queue.
+            # "/" = instance unique à la racine.
+            # Pour une instance nommée : "/client-a/" — et remplacer les deux
+            # `path:` des sondes ci-dessous ainsi que le `path:` de
+            # 30-ingress.yaml par la MÊME valeur.
+            #
+            # Ces manifestes bruts sont l'exemple mono-instance ; pour
+            # déployer plusieurs instances, le chart Helm
+            # (deploy/k3s/helm/annumica) dérive ces trois emplacements d'une
+            # seule valeur `instance.basePath` et évite qu'ils divergent.
+            - { name: ANNUMICA_BASE_PATH,    value: "/" }
+            - { name: ANNUMICA_API_UPSTREAM, value: "annumica-backend:4001" }
+          # Doivent viser la racine de l'INSTANCE : hors du préfixe, nginx
+          # répond 404 et le pod serait redémarré en boucle.
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet: { path: /, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            failureThreshold: 4
+          resources:
+            requests: { cpu: "10m",  memory: "16Mi" }
+            limits:   { cpu: "100m", memory: "64Mi" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - name: runtime-config
+              mountPath: /usr/share/nginx/html/config.js
+              subPath: config.js
+            # nginx needs writable space for its tmp / cache / pid files
+            # because the rootfs is read-only above.
+            - { name: nginx-tmp,   mountPath: /var/cache/nginx }
+            - { name: nginx-run,   mountPath: /var/run }
+            - { name: nginx-tmp2,  mountPath: /tmp }
+            # INDISPENSABLE : le server block est généré au démarrage par
+            # envsubst depuis /etc/nginx/templates. Sans ce volume, l'échec est
+            # SILENCIEUX — le conteneur reste Running mais ne sert plus rien,
+            # avec pour seul indice « /etc/nginx/conf.d is not writable ».
+            - { name: nginx-conf,  mountPath: /etc/nginx/conf.d }
+      volumes:
+        - name: runtime-config
+          configMap:
+            name: annumica-frontend-config
+            items:
+              - { key: config.js, path: config.js }
+        - { name: nginx-tmp,  emptyDir: {} }
+        - { name: nginx-run,  emptyDir: {} }
+        - { name: nginx-tmp2, emptyDir: {} }
+        - { name: nginx-conf, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: annumica-frontend
+  namespace: annumica
+  labels: { app.kubernetes.io/name: annumica-frontend }
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/name: annumica-frontend }
+  ports:
+    - { name: http, port: 80, targetPort: http }

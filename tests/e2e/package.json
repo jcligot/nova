@@ -1,0 +1,16 @@
+{
+  "name": "@annumica/tests-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:keycloak": "playwright test --project=keycloak",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.48.0",
+    "@types/node": "^20.12.0",
+    "typescript": "^5.4.0"
+  }
+}

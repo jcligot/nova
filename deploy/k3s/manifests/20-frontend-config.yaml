@@ -1,0 +1,37 @@
+# Annumica frontend — config runtime servée par nginx en SPA.
+#
+# Mounted at /usr/share/nginx/html/config.js — remplace le stub qui ship
+# dans l'image. Pour basculer d'IdP, on édite cette ConfigMap puis on
+# fait `kubectl -n annumica rollout restart deploy/annumica-frontend`,
+# sans aucun rebuild.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: annumica-frontend-config
+  namespace: annumica
+#
+# Les trois valeurs qui dépendent du sous-chemin d'instance (les deux URI de
+# redirection OIDC et apiBaseUrl) sont DÉDUITES du <base href> injecté par
+# nginx d'après ANNUMICA_BASE_PATH (cf. 21-frontend.yaml). Elles n'ont donc
+# pas à être ajustées ici quand on déplace une instance.
+data:
+  config.js: |
+    /* eslint-disable */
+    var ANNUMICA_BASE = (function () {
+      try {
+        var p = new URL(document.baseURI).pathname;
+        return p.charAt(p.length - 1) === '/' ? p : p + '/';
+      } catch (e) {
+        return '/';
+      }
+    })();
+
+    window.__ANNUMICA_CONFIG__ = {
+      oidcAuthority: 'http://192.168.1.176:9080/realms/annumica',
+      oidcClientId: 'annumica-frontend',
+      oidcRedirectUri: window.location.origin + ANNUMICA_BASE,
+      oidcPostLogoutUri: window.location.origin + ANNUMICA_BASE,
+      oidcScopes: 'openid profile email groups',
+      apiBaseUrl: ANNUMICA_BASE + 'api',
+      claimRoles: 'groups',
+    };

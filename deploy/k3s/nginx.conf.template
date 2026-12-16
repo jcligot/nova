@@ -1,0 +1,134 @@
+# Annumica SPA — server block nginx, gabarit multi-instance.
+#
+# Substitué au démarrage du conteneur par 20-envsubst-on-templates.sh, à
+# partir des variables exportées par 15-annumica-base-path.envsh. Le filtre
+# NGINX_ENVSUBST_FILTER=^ANNUMICA_ (posé dans Dockerfile.frontend) garantit que
+# SEULES les variables ANNUMICA_* sont remplacées : les variables propres à
+# nginx ($uri, $args, $host, …) traversent intactes.
+#
+# ▸ Écoute sur 8080 pour tourner en utilisateur non privilégié.
+# ▸ Sert l'application sous ${ANNUMICA_BASE_PATH} — "/" pour une instance
+#   unique, "/client-a/" pour une instance nommée. UNE SEULE IMAGE couvre les
+#   deux cas : rien n'est figé à la construction.
+# ▸ Proxie ${ANNUMICA_BASE_PATH}api/* vers ${ANNUMICA_API_UPSTREAM}.
+# ▸ Repli SPA sur index.html pour les routes inconnues.
+
+server {
+    listen 8080 default_server;
+    listen [::]:8080 default_server;
+    server_name _;
+
+    # Racine SERVEUR volontairement inexistante.
+    #
+    # Tout ce qui tombe hors du préfixe d'instance doit renvoyer 404. Si l'on
+    # pointait ici le vrai document root, une requête sur / servirait
+    # l'application depuis une instance montée sous /client-a/ — ce qui a
+    # effectivement été observé avant cette correction. Le vrai root est
+    # déclaré dans chaque location.
+    #
+    # Le chemin doit être INEXISTANT, pas simplement vide : sur un répertoire
+    # existant, nginx tente l'index et répond 403 « directory index forbidden »,
+    # ce qui signale la présence d'un serveur. Un chemin absent donne un 404
+    # franc.
+    root /annumica-no-such-root;
+
+    # Injection du chemin de base DANS LA RÉPONSE, à la volée.
+    #
+    # index.html est livré avec <base href="/" />. Le réécrire sur disque au
+    # démarrage est impossible : le rootfs est monté en lecture seule en
+    # production (readOnlyRootFilesystem, cf. manifests/21-frontend.yaml).
+    #
+    # DÉCLARÉ AU NIVEAU SERVEUR, et non dans la location du repli SPA : le
+    # `try_files … /index.html` provoque une redirection INTERNE qui ressort de
+    # la location d'origine. Un sub_filter posé dans cette location ne
+    # s'appliquerait donc jamais à la page réellement servie.
+    #
+    # C'est cette balise qui ancre la résolution des URL relatives émises par
+    # Vite (base: './'), y compris depuis une route profonde comme
+    # /client-a/admin/champs.
+    sub_filter '<base href="/" />' '<base href="${ANNUMICA_BASE_PATH}" />';
+    sub_filter_once on;
+    sub_filter_types text/html;
+
+    # /client-a  ->  /client-a/
+    #
+    # Sans ce 301, une visite sans slash final ferait résoudre le <base href>
+    # au répertoire parent et tous les assets partiraient au mauvais endroit.
+    #
+    # ANNUMICA_BASE_PATH_BARE vaut la chaîne VIDE quand l'instance est à la
+    # racine ; $uri valant toujours au moins "/", la condition est alors
+    # structurellement fausse et le bloc ne se déclenche jamais. C'est ce qui
+    # permet au même gabarit de servir les deux configurations.
+    # Location RELATIF pour les 301 emises par ce serveur.
+    #
+    # Par defaut nginx reconstruit une URL absolue a partir de $host et du PORT
+    # D'ECOUTE — soit 8080, le port interne du conteneur. Derriere le proxy, la
+    # redirection sans slash final renvoyait donc vers
+    # http://localhost:8080/client-a/ : port interne expose, et https degrade en
+    # http. Un Location relatif laisse le navigateur conserver schema, hote et
+    # port publics.
+    absolute_redirect off;
+
+    if ($uri = "${ANNUMICA_BASE_PATH_BARE}") {
+        return 301 ${ANNUMICA_BASE_PATH}$is_args$args;
+    }
+
+    # Cible de la redirection interne du repli SPA, et d'elle seule.
+    #
+    # `internal` la rend inatteignable depuis l'extérieur : sur une instance
+    # sous-chemin, un GET /index.html hors préfixe renvoie 404 comme le reste.
+    location = /index.html {
+        internal;
+        root /usr/share/nginx/html;
+        add_header Cache-Control "no-store, must-revalidate";
+    }
+
+    # Assets fingerprintés par Vite — cache immuable.
+    location ${ANNUMICA_BASE_PATH}assets/ {
+        rewrite ^${ANNUMICA_BASE_PATH}(.*)$ /$1 break;
+        root /usr/share/nginx/html;
+        access_log off;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    # Configuration runtime — jamais mise en cache : elle peut changer d'un
+    # déploiement à l'autre sans que son nom de fichier bouge.
+    location = ${ANNUMICA_BASE_PATH}config.js {
+        rewrite ^${ANNUMICA_BASE_PATH}(.*)$ /$1 break;
+        root /usr/share/nginx/html;
+        add_header Cache-Control "no-store, must-revalidate";
+        try_files $uri =404;
+    }
+
+    # Reverse-proxy API. L'upstream vient de ANNUMICA_API_UPSTREAM, donc une
+    # instance peut viser son propre backend (annumica-backend-client-a:4001).
+    #
+    # Le préfixe d'instance est retiré ici : le backend ignore tout du
+    # sous-chemin et continue de voir /api/... comme en mono-instance.
+    location ${ANNUMICA_BASE_PATH}api/ {
+        proxy_pass         http://${ANNUMICA_API_UPSTREAM}/api/;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        # Les guillemets sont OBLIGATOIRES : à la racine, _BARE est vide et un
+        # `proxy_set_header X-Forwarded-Prefix ;` fait échouer le démarrage de
+        # nginx avec "invalid number of arguments".
+        proxy_set_header   X-Forwarded-Prefix "${ANNUMICA_BASE_PATH_BARE}";
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+    }
+
+    # Repli SPA — toute autre route sous le préfixe rend l'application React.
+    location ${ANNUMICA_BASE_PATH} {
+        rewrite ^${ANNUMICA_BASE_PATH}(.*)$ /$1 break;
+        root /usr/share/nginx/html;
+        # Nécessaire : après réécriture, la racine de l'instance donne $uri="/",
+        # qui se résout en répertoire. Sans `index`, nginx renverrait 403.
+        index index.html;
+        try_files $uri $uri/ /index.html;
+    }
+}

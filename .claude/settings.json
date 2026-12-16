@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c ' *)",
+      "Bash(npm run *)",
+      "Bash(npx tsc *)",
+      "Bash(python deploy/k3s/argocd/md_to_pdf.py deploy/k3s/airgap/README.md deploy/k3s/airgap/annumica-airgap.pdf)",
+      "PowerShell(wsl -u root -e bash -c \"apt-get update -qq && apt-get install -y -qq skopeo 2>&1 | tail -5; echo '--- version ---'; skopeo --version\" > \"$env:TEMP\\\\sk.txt\" 2>&1; Get-Content \"$env:TEMP\\\\sk.txt\" -Tail 15)",
+      "PowerShell(wsl -e bash -c \"id -nG; docker info --format 'docker OK: {{.ServerVersion}}'\" > \"$env:TEMP\\\\dt.txt\" 2>&1; Get-Content \"$env:TEMP\\\\dt.txt\")",
+      "PowerShell(wsl -e bash /home/jcl/verif.sh > \"$env:TEMP\\\\verif2.txt\" 2>&1; Write-Output \"exit=$LASTEXITCODE\")",
+      "PowerShell(wsl -e bash /home/jcl/smoke2.sh > \"$env:TEMP\\\\smoke2.txt\" 2>&1; Write-Output \"exit=$LASTEXITCODE\")",
+      "PowerShell(Get-ChildItem E:\\\\ -Force -ErrorAction SilentlyContinue | Select-Object Mode, Name, @{n='TailleMo';e={if\\($_.PSIsContainer\\){''}else{[math]::Round\\($_.Length/1MB,2\\)}}}, LastWriteTime | Format-Table -AutoSize; Write-Output \"--- nb elements racine ---\"; \\(Get-ChildItem E:\\\\ -Force -ErrorAction SilentlyContinue | Measure-Object\\).Count)",
+      "PowerShell(wsl -e bash /home/jcl/kc.sh > \"$env:TEMP\\\\kc.txt\" 2>&1; Get-Content \"$env:TEMP\\\\kc.txt\")",
+      "PowerShell(wsl -e bash -c \"rm -f /home/jcl/kc.sh /home/jcl/up.sh /home/jcl/front.sh; docker ps --filter name=annumica- --format '{{.Names}}  {{.Status}}'\" > \"$env:TEMP\\\\hc.txt\" 2>&1; Get-Content \"$env:TEMP\\\\hc.txt\")",
+      "PowerShell(try { $r = Invoke-WebRequest \"http://localhost:3001/\" -TimeoutSec 8 -UseBasicParsing; Write-Output \"Windows -> localhost:3001 : $\\($r.StatusCode\\)\" } catch { Write-Output \"Windows -> localhost:3001 : ECHEC\" }; try { $r2 = Invoke-WebRequest \"http://localhost:3001/api/health\" -TimeoutSec 8 -UseBasicParsing; Write-Output \"Windows -> /api/health : $\\($r2.Content\\)\" } catch { Write-Output \"Windows -> /api/health : ECHEC\" })",
+      "PowerShell(wsl -e bash -c \"docker run --rm annumica-frontend:1.2.0 nginx -V 2>&1 | tr ' ' '\\\\n' | grep -E 'sub_module|substitution'; echo '--- templates dir ---'; docker run --rm annumica-frontend:1.2.0 sh -c 'ls /docker-entrypoint.d/; echo; grep -n \\\\\"NGINX_ENVSUBST\\\\\" /docker-entrypoint.d/20-envsubst-on-templates.sh | head -20'\" > \"$env:TEMP\\\\subf.txt\" 2>&1; Get-Content \"$env:TEMP\\\\subf.txt\")",
+      "PowerShell(wsl -e bash /home/jcl/multitest.sh > \"$env:TEMP\\\\mt.txt\" 2>&1; Write-Output \"exit=$LASTEXITCODE\")",
+      "PowerShell(wsl -e bash /home/jcl/diag.sh > \"$env:TEMP\\\\diag.txt\" 2>&1; Get-Content \"$env:TEMP\\\\diag.txt\")",
+      "PowerShell(wsl -e bash -c 'export PATH=\"$HOME/.nvm/versions/node/v24.19.0/bin:$PATH\"; bash /home/jcl/multitest.sh' > \"$env:TEMP\\\\mt3.txt\" 2>&1; Write-Output \"exit=$LASTEXITCODE\")"
+    ]
+  }
+}

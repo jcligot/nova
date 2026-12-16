@@ -1,0 +1,23 @@
+# One-shot Job to apply the Drizzle schema. Re-run after a schema change
+# by deleting the previous Job (kubectl delete job annumica-db-migrate -n annumica).
+# The Job is idempotent — Drizzle Kit detects an already-up-to-date schema and exits 0.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: annumica-db-migrate
+  namespace: annumica
+spec:
+  ttlSecondsAfterFinished: 3600
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: REGISTRY/annumica-backend:TAG
+          # `drizzle-kit push` is non-interactive in non-TTY mode and reads
+          # DATABASE_URL from the env we already inject.
+          command: ["npx", "drizzle-kit", "push", "--config", "drizzle.config.js"]
+          envFrom:
+            - configMapRef: { name: annumica-backend-config }
+            - secretRef:   { name: annumica-backend-secrets }

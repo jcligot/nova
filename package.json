@@ -1,0 +1,21 @@
+{
+  "name": "annumica",
+  "private": true,
+  "workspaces": ["shared", "backend", "frontend", "tests/e2e"],
+  "scripts": {
+    "dev:backend": "cd backend && npm run dev",
+    "dev:frontend": "cd frontend && npm run dev",
+    "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "test:backend": "cd backend && npm test",
+    "test:e2e": "cd tests/e2e && npm test",
+    "test:e2e:keycloak": "cd tests/e2e && npm run test:keycloak",
+    "db:generate": "cd backend && npx drizzle-kit generate",
+    "db:migrate": "cd backend && npx drizzle-kit migrate",
+    "db:push": "cd backend && npx drizzle-kit push",
+    "db:studio": "cd backend && npx drizzle-kit studio"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "typescript": "^5.4.0"
+  }
+}

@@ -1,0 +1,48 @@
+# Annumica backend — ConfigMap (valeurs non sensibles) + Secret (sensibles).
+#
+# ▸ Adapté à l'infra :
+#     Keycloak    http://192.168.1.176:9080/realms/annumica
+#     PostgreSQL  192.168.1.176:5633 / db=annumica / user=annumica_user
+#
+# ▸ Le Secret est inclus ici en stringData pour démarrer vite. POUR LA
+#   PROD réelle, remplacer par Sealed Secrets / External Secrets / SOPS
+#   et NE PAS versionner ce fichier en clair.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: annumica-backend-config
+  namespace: annumica
+data:
+  # `development` plutôt que `production` parce que l'issuer est en HTTP
+  # plat (LAN). Le backend refuse l'issuer non-HTTPS en NODE_ENV=production.
+  # Pour passer en production, mettre KC derrière TLS puis basculer ici.
+  NODE_ENV: "development"
+  BACKEND_PORT: "4001"
+  LOG_LEVEL: "info"
+
+  OIDC_ISSUER_URL: "http://192.168.1.176:9080/realms/annumica"
+  OIDC_CLIENT_ID: "annumica-backend"
+  OIDC_AUDIENCE: "annumica-backend"
+  OIDC_CLAIM_ROLES: "groups"
+  OIDC_CLAIM_USERNAME: "preferred_username"
+  OIDC_CLAIM_EMAIL: "email"
+  OIDC_CLAIM_NAME: "name"
+  OIDC_PROVIDER: "keycloak"
+
+  # --- Import CSV / Excel ---
+  # Durée de vie d'un fichier déposé mais non importé (minutes).
+  IMPORT_FILE_TTL_MINUTES: "120"
+  # Analyse antivirale des fichiers déposés (clamd en TCP). Décommenter pour
+  # l'activer ; une fois activée, un clamd injoignable fait refuser l'upload.
+  # ANTIVIRUS_CLAMD_HOST: "clamav.annumica.svc.cluster.local"
+  # ANTIVIRUS_CLAMD_PORT: "3310"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: annumica-backend-secrets
+  namespace: annumica
+type: Opaque
+stringData:
+  OIDC_CLIENT_SECRET: "annumica-dev-secret"
+  DATABASE_URL: "postgresql://annumica_user:Annumica*29200@192.168.1.176:5633/annumica"

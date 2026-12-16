@@ -1,0 +1,8 @@
+# Patterns exclus du package `helm package`.
+.git/
+.gitignore
+*.tmproj
+*.bak
+*.orig
+.DS_Store
+*.md

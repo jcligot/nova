@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <!--
+      Ancre de résolution des URL relatives de la page.
+
+      Alignée sur `base` de frontend/vite.config.ts — les deux valeurs doivent
+      rester identiques. Le bundle émet des URL ABSOLUES (`/vauban/assets/...`),
+      qui ignorent cette ancre ; elle ne sert donc qu'aux rares références
+      relatives restantes, config.js en tête, et à `src/lib/base-path.ts` qui
+      en déduit le `basename` de React Router.
+    -->
+    <base href="/vauban/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Annumica - Annuaire</title>
+    <!--
+      Runtime configuration. Loaded BEFORE the React bundle so that
+      `window.__ANNUMICA_CONFIG__` is available to the application boot
+      code in `src/auth/runtime-config.ts`. This file is not bundled —
+      operators can edit it on a deployed instance without a rebuild.
+
+      Chemin absolu : Vite lui applique `base` au build, il sort donc en
+      `/vauban/config.js`.
+    -->
+    <script src="/config.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

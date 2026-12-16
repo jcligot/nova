@@ -1,0 +1,51 @@
+{{- if .Values.migrate.enabled }}
+# Job de migration de schéma (drizzle-kit push), exécuté AVANT chaque
+# install/upgrade via les hooks Helm. Idempotent : Drizzle détecte un schéma
+# déjà à jour et sort en 0.
+#
+# L'env est injecté inline (et non via envFrom) pour que le hook soit
+# autonome : en pre-install, la ConfigMap/le Secret émis par le chart ne
+# sont pas encore créés. Si `existingSecret` est fourni (il pré-existe),
+# on le référence ; sinon on injecte DATABASE_URL depuis les values.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: annumica-db-migrate
+  labels:
+    app.kubernetes.io/name: annumica-db-migrate
+    {{- include "annumica.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  ttlSecondsAfterFinished: {{ .Values.migrate.ttlSecondsAfterFinished }}
+  backoffLimit: {{ .Values.migrate.backoffLimit }}
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: annumica-db-migrate }
+    spec:
+      restartPolicy: OnFailure
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: migrate
+          image: {{ include "annumica.image" (dict "root" . "svc" .Values.backend) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["npx", "drizzle-kit", "push", "--config", "drizzle.config.js"]
+          env:
+            - name: NODE_ENV
+              value: {{ .Values.backend.config.NODE_ENV | quote }}
+            {{- if .Values.existingSecret }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: DATABASE_URL
+            {{- else }}
+            - name: DATABASE_URL
+              value: {{ .Values.backend.secrets.DATABASE_URL | quote }}
+            {{- end }}
+{{- end }}

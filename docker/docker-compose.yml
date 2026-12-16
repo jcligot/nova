@@ -1,0 +1,141 @@
+# Annumica — Docker Compose stack.
+#
+# Two usage modes:
+#
+#   docker compose --profile keycloak up      Stack with a local Keycloak IdP
+#   docker compose up                          Stack pointing at an EXTERNAL IdP
+#                                              (only annumica-* services are started)
+#
+# OIDC settings come from `docker/.env` (Compose's default env file). Copy
+# one of the templates from `deploy/` before bringing the stack up:
+#
+#   cp deploy/env.keycloak.example  docker/.env
+#   cp deploy/env.external.example  docker/.env   # then edit
+#
+# The frontend's runtime configuration is read from
+# `frontend/public/config.js` — copy the matching template
+# (`deploy/config.{keycloak,external}.js`) over that file. The Compose
+# stack mounts it read-only into the frontend container.
+
+services:
+  # ---------------------------------------------------------------------------
+  # Annumica application services (always active, no profile)
+  # ---------------------------------------------------------------------------
+
+  annumica-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: annumica
+      POSTGRES_USER: annumica
+      POSTGRES_PASSWORD: annumica
+    volumes:
+      - annumica-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U annumica -d annumica"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - annumica
+
+  # annumica-app:
+  #   build:
+  #     context: ..
+  #     dockerfile: backend/Dockerfile
+  #   restart: unless-stopped
+  #   environment:
+  #     NODE_ENV: ${NODE_ENV:-development}
+  #     BACKEND_PORT: "4001"
+  #     LOG_LEVEL: ${LOG_LEVEL:-debug}
+  #     DATABASE_URL: postgresql://annumica:annumica@annumica-db:5432/annumica
+  #     # OIDC contract — values come from docker/.env (see deploy/env.*.example).
+  #     OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:?OIDC_ISSUER_URL is required (copy a template from deploy/)}
+  #     OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?OIDC_CLIENT_ID is required}
+  #     OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?OIDC_CLIENT_SECRET is required}
+  #     OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+  #     OIDC_CLAIM_ROLES: ${OIDC_CLAIM_ROLES:-groups}
+  #     OIDC_CLAIM_USERNAME: ${OIDC_CLAIM_USERNAME:-preferred_username}
+  #     OIDC_CLAIM_EMAIL: ${OIDC_CLAIM_EMAIL:-email}
+  #     OIDC_CLAIM_NAME: ${OIDC_CLAIM_NAME:-name}
+  #     OIDC_PROVIDER: ${OIDC_PROVIDER:-}
+  #   ports:
+  #     - "4001:4001"
+  #   depends_on:
+  #     annumica-db:
+  #       condition: service_healthy
+  #   networks:
+  #     - annumica
+
+  # annumica-frontend:
+  #   build:
+  #     context: ..
+  #     dockerfile: frontend/Dockerfile
+  #   restart: unless-stopped
+  #   volumes:
+  #     # The runtime config is mounted read-only — operators edit it in place
+  #     # without rebuilding the image. Switch IdP simply by replacing the
+  #     # file content (see `deploy/config.*.js`).
+  #     - ../frontend/public/config.js:/app/frontend/public/config.js:ro
+  #   ports:
+  #     - "3001:3001"
+  #   depends_on:
+  #     - annumica-app
+  #   networks:
+  #     - annumica
+
+  # ---------------------------------------------------------------------------
+  # Keycloak profile — local Keycloak IdP that imports auth/keycloak/realm-export.json
+  # ---------------------------------------------------------------------------
+
+  keycloak-db:
+    image: postgres:17-alpine
+    profiles: ["keycloak"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: keycloak
+    volumes:
+      - keycloak-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - annumica
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:25.0
+    profiles: ["keycloak"]
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: keycloak
+      KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME_STRICT_HTTPS: "false"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ../auth/keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+    ports:
+      - "8080:8080"
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+    networks:
+      - annumica
+
+volumes:
+  annumica-db-data:
+  keycloak-db-data:
+
+networks:
+  annumica:
+    driver: bridge

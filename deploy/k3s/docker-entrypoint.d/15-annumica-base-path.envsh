@@ -1,0 +1,44 @@
+#!/bin/sh
+# ---------------------------------------------------------------------------
+# Annumica — normalisation du chemin de base de l'instance.
+#
+# Ce fichier est SOURCÉ (et non exécuté) par /docker-entrypoint.sh de l'image
+# nginx, parce qu'il porte l'extension `.envsh`. C'est précisément ce qu'il
+# nous faut : les `export` ci-dessous survivent jusqu'à l'étape suivante,
+# 20-envsubst-on-templates.sh, qui les substitue dans
+# /etc/nginx/templates/annumica.conf.template.
+#
+# Aucune écriture disque ici — la production tourne avec
+# `readOnlyRootFilesystem: true` et `runAsUser: 101`
+# (deploy/k3s/manifests/21-frontend.yaml). Tout ce qui doit varier par
+# instance passe par des variables, jamais par une réécriture de fichier.
+#
+# Variables produites :
+#   ANNUMICA_BASE_PATH       chemin normalisé, slashs de tête ET de queue
+#                            ex. "/"  ou  "/client-a/"
+#   ANNUMICA_BASE_PATH_BARE  le même, sans slash de queue
+#                            ex. ""   ou  "/client-a"
+#   ANNUMICA_API_UPSTREAM    hôte:port du backend (défaut de l'image)
+# ---------------------------------------------------------------------------
+
+# Normalisation, dans cet ordre :
+#   1. garantir un slash de tête      "client-a"    -> "/client-a"
+#   2. garantir un slash de queue     "/client-a"   -> "/client-a/"
+#   3. écraser les slashs multiples   "//client-a//" -> "/client-a/"
+# La racine "/" traverse les trois règles sans changer.
+ANNUMICA_BASE_PATH=$(
+  printf '%s' "${ANNUMICA_BASE_PATH:-/}" \
+    | sed -e 's#^/*#/#' -e 's#/*$#/#' -e 's#//*#/#g'
+)
+
+# Sans slash de queue. À la racine, cela donne la chaîne VIDE — c'est voulu :
+# le template s'en sert dans une comparaison qui ne doit jamais être vraie
+# quand l'instance est à la racine (cf. nginx.conf.template).
+ANNUMICA_BASE_PATH_BARE=$(printf '%s' "$ANNUMICA_BASE_PATH" | sed -e 's#/$##')
+
+ANNUMICA_API_UPSTREAM="${ANNUMICA_API_UPSTREAM:-annumica-backend:4001}"
+
+export ANNUMICA_BASE_PATH ANNUMICA_BASE_PATH_BARE ANNUMICA_API_UPSTREAM
+
+echo "[annumica] base path : ${ANNUMICA_BASE_PATH}"
+echo "[annumica] api upstream : ${ANNUMICA_API_UPSTREAM}"
